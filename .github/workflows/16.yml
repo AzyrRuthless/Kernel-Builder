@@ -230,7 +230,44 @@ jobs:
           CLANG_DISPLAY=$(clang --version | head -n1)
 
           echo "🔧 Configuring..."
-          make O=out "$DEFCONFIG"
+
+          # Symlink output directory to a short absolute path to prevent
+          # ARG_MAX overflow during the linking phase of large out-of-tree
+          # drivers.
+          mkdir -p /tmp/out
+          ln -sfn /tmp/out out
+
+          MAKE_ARGS=(
+              O=out
+              CC="ccache clang"
+              HOSTCC=clang
+              HOSTLD=ld.lld
+              LD=ld.lld
+              AR=llvm-ar
+              NM=llvm-nm
+              STRIP=llvm-strip
+              OBJCOPY=llvm-objcopy
+              OBJDUMP=llvm-objdump
+              READELF=llvm-readelf
+              LLVM=1
+              LLVM_IAS=1
+              CROSS_COMPILE=aarch64-linux-gnu-
+              CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          )
+
+          make "${MAKE_ARGS[@]}" "$DEFCONFIG"
+
+          if grep -Fq 'config CC_IS_CLANG' init/Kconfig; then
+              for sym in CONFIG_CC_IS_CLANG=y CONFIG_LD_IS_LLD=y CONFIG_AS_IS_LLVM=y; do
+                  if ! grep -Fq "$sym" out/.config; then
+                      echo "❌ $sym is not enabled in out/.config."
+                      exit 1
+                  fi
+                  echo "✅ $sym"
+              done
+
+              grep -E '^CONFIG_(CLANG_VERSION|AS_VERSION|INIT_STACK_)' out/.config || true
+          fi
 
           if [[ -f out/.config ]]; then
               RAW_VERSION=$(grep "CONFIG_LOCALVERSION=" out/.config | cut -d'"' -f2 || echo "Kinesis")
@@ -281,20 +318,7 @@ jobs:
               echo "⚠️ Failed to get Message ID. Live updates disabled."
           fi
 
-          if ! make -j"$(nproc)" O=out $BUILD_TARGET \
-              CC="ccache clang" \
-              HOSTCC=clang \
-              HOSTLD=ld.lld \
-              LD=ld.lld \
-              AR=llvm-ar \
-              NM=llvm-nm \
-              STRIP=llvm-strip \
-              OBJCOPY=llvm-objcopy \
-              OBJDUMP=llvm-objdump \
-              LLVM=1 \
-              LLVM_IAS=1 \
-              CROSS_COMPILE=aarch64-linux-gnu- \
-              CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+          if ! make -j"$(nproc)" "${MAKE_ARGS[@]}" $BUILD_TARGET \
               2>&1 | tee build.log; then
 
               stop_monitor
