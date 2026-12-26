@@ -56,6 +56,34 @@ jobs:
       - name: ⬇️ Checkout repository
         uses: actions/checkout@v6.0.2
 
+      - name: 🧹 Maximize free disk space
+        run: |
+          set -euo pipefail
+          sudo systemctl stop systemd-oomd 2>/dev/null || true
+          echo "=== Disk before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/* \
+            /usr/local/share/powershell \
+            /usr/share/miniconda \
+            /usr/local/google-cloud-sdk \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /opt/az \
+            /usr/share/az_* \
+            /opt/microsoft \
+            /var/lib/docker \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/graalvm || true
+          sudo apt-get clean || true
+          echo "=== Disk after cleanup ==="
+          df -h
+
       - name: 📦 Install build dependencies
         run: |
           sudo apt-get update
@@ -68,21 +96,36 @@ jobs:
 
       - name: 💽 Configure swap from free disk
         run: |
-          sudo swapoff -a
-          FREE_KB=$(df -k / | awk 'NR==2 {print $4}')
-          SWAP_KB=$(( FREE_KB > 1048576 ? FREE_KB - 1048576 : 0 ))
-          if [[ $SWAP_KB -gt 524288 ]]; then
-            echo "Creating $((SWAP_KB / 1024)) MB swap..."
-            if ! sudo fallocate -l "${SWAP_KB}K" /swapfile 2>/dev/null; then
-              sudo dd if=/dev/zero of=/swapfile bs=1M \
+          set -euo pipefail
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile
+
+          SWAPFILE=/swapfile
+          RESERVE_KB=$((20 * 1024 * 1024))
+          if [[ -d /mnt && "$(stat -c %d /mnt)" != "$(stat -c %d /)" ]]; then
+            SWAPFILE=/mnt/swapfile
+            RESERVE_KB=$((2 * 1024 * 1024))
+          fi
+
+          MAX_SWAP_KB=$((8 * 1024 * 1024))
+          MIN_SWAP_KB=$((512 * 1024))
+          FREE_KB=$(df -k --output=avail "$(dirname "$SWAPFILE")" | tail -1 | tr -dc '0-9')
+          FREE_KB=${FREE_KB:-0}
+          AVAIL_FOR_SWAP_KB=$(( FREE_KB > RESERVE_KB ? FREE_KB - RESERVE_KB : 0 ))
+          SWAP_KB=$(( AVAIL_FOR_SWAP_KB < MAX_SWAP_KB ? AVAIL_FOR_SWAP_KB : MAX_SWAP_KB ))
+
+          if [[ $SWAP_KB -gt $MIN_SWAP_KB ]]; then
+            echo "Creating $((SWAP_KB / 1024)) MB swap at $SWAPFILE (free: $((FREE_KB / 1024)) MB, reserve: $((RESERVE_KB / 1024)) MB)..."
+            if ! sudo fallocate -l "${SWAP_KB}K" "$SWAPFILE" 2>/dev/null; then
+              sudo dd if=/dev/zero of="$SWAPFILE" bs=1M \
                 count=$((SWAP_KB / 1024)) status=none
             fi
-            sudo chmod 600 /swapfile
-            sudo mkswap /swapfile
-            sudo swapon /swapfile
+            sudo chmod 600 "$SWAPFILE"
+            sudo mkswap "$SWAPFILE"
+            sudo swapon "$SWAPFILE"
             sudo sysctl -q vm.swappiness=10
           else
-            echo "Insufficient free space for swap"
+            echo "Insufficient free space for swap at $SWAPFILE (free: $((FREE_KB / 1024)) MB, reserve: $((RESERVE_KB / 1024)) MB)"
           fi
           swapon --show
           free -h

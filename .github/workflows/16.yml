@@ -47,6 +47,34 @@ jobs:
       - name: ⬇️ Checkout repository
         uses: actions/checkout@v6.0.2
 
+      - name: 🧹 Maximize free disk space
+        run: |
+          set -euo pipefail
+          sudo systemctl stop systemd-oomd 2>/dev/null || true
+          echo "=== Disk before cleanup ==="
+          df -h
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache/* \
+            /usr/local/share/powershell \
+            /usr/share/miniconda \
+            /usr/local/google-cloud-sdk \
+            /usr/local/aws-cli \
+            /usr/local/aws-sam-cli \
+            /opt/az \
+            /usr/share/az_* \
+            /opt/microsoft \
+            /var/lib/docker \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /usr/local/graalvm || true
+          sudo apt-get clean || true
+          echo "=== Disk after cleanup ==="
+          df -h
+
       - name: 📦 Install build dependencies
         run: |
           sudo apt-get update
