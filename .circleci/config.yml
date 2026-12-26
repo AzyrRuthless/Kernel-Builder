@@ -49,6 +49,7 @@ jobs:
       ANALYSIS_TARGET: "<< pipeline.parameters.analysis_target >>"
       UPLOAD_ARTIFACT: "<< pipeline.parameters.upload_artifact >>"
       KERNEL_BRANCH: NadirCLMP
+      TZ: Asia/Jakarta
       DEBIAN_FRONTEND: noninteractive
 
     steps:
